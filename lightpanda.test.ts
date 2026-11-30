@@ -118,7 +118,7 @@ test("reports the exit status when neither JSON nor stderr has a diagnostic", ()
   )
 })
 
-test("uses Lightpanda for WebFetch Markdown and keeps the native fallback", async () => {
+test("uses Lightpanda for rendered and raw WebFetch results and keeps the native fallback", async () => {
   const permissions: { action: string; resources: readonly string[] }[] = []
   const nativeCalls: unknown[] = []
   let deniedAction: string | undefined
@@ -169,19 +169,28 @@ test("uses Lightpanda for WebFetch Markdown and keeps the native fallback", asyn
   ])
   expect(nativeCalls).toHaveLength(0)
 
-  const textInput = { url, format: "text" }
-  expect(await webfetch.execute(textInput, makeContext())).toEqual({ content: "native" })
-  expect(nativeCalls[0]).toBe(textInput)
-  expect(permissions).toHaveLength(2)
+  expect(await webfetch.execute({ url, format: "text" }, makeContext())).toMatchObject({
+    content: "raw fixture content",
+    metadata: { backend: "lightpanda", format: "text" },
+  })
+  expect(await webfetch.execute({ url: "https://example.test/raw-json" }, makeContext())).toMatchObject({
+    content: '{"raw":true}',
+    metadata: { backend: "lightpanda", contentType: "application/json" },
+  })
+  expect(await webfetch.execute({ url: "https://example.test/image.png" }, makeContext())).toMatchObject({
+    content: [{ type: "file", mime: "image/png", uri: "data:image/png;base64,aW1hZ2U=" }],
+    output: { contentType: "image/png" },
+  })
+  expect(nativeCalls).toHaveLength(0)
 
   const failedUrl = "https://example.test/tls-error"
   expect(await webfetch.execute({ url: failedUrl, timeout: 5 }, makeContext())).toEqual({ content: "native" })
-  expect(nativeCalls[1]).toMatchObject({ url: failedUrl })
-  expect((nativeCalls[1] as { timeout: number }).timeout).toBeLessThan(5)
+  expect(nativeCalls[0]).toMatchObject({ url: failedUrl })
+  expect((nativeCalls[0] as { timeout: number }).timeout).toBeLessThan(5)
 
   deniedAction = "lightpanda"
   await expect(webfetch.execute({ url }, makeContext())).rejects.toThrow("permission denied")
-  expect(nativeCalls).toHaveLength(2)
+  expect(nativeCalls).toHaveLength(1)
 })
 
 function makeContext(signal = new AbortController().signal): ToolContext {
