@@ -1,6 +1,23 @@
 #!/usr/bin/env bun
 
 const args = process.argv.slice(2)
+if (args[0] === "run") {
+  const script = await Bun.stdin.text()
+  const url = /https:\/\/example\.test\/[\w.-]+/.exec(script)?.[0]
+  if (!url) throw new Error("Expected a fixture URL in the script")
+  const responses = {
+    "/raw-json": { type: "application/json", body: '{"raw":true}' },
+    "/image.png": { type: "image/png", body: "aW1hZ2U=" },
+  }
+  const response = responses[new URL(url).pathname] ?? { type: "text/html", body: "raw fixture content" }
+  process.stdout.write(JSON.stringify({
+    url,
+    http_status: 200,
+    headers: [{ name: "Content-Type", value: response.type }],
+    content: response.body,
+  }))
+  process.exit(0)
+}
 const url = new URL(args[1])
 
 if (url.pathname === "/tls-error" || url.pathname === "/dns-error") {
@@ -28,7 +45,7 @@ if (url.pathname === "/tls-error" || url.pathname === "/dns-error") {
     JSON.stringify({
       url: url.href,
       http_status: url.pathname === "/not-found" ? 404 : 200,
-      headers: [{ name: "Content-Type", value: "text/plain" }],
+      headers: [{ name: "Content-Type", value: url.pathname === "/webfetch" ? "text/html" : "text/plain" }],
       content: url.pathname === "/command" ? JSON.stringify(args) : "fixture content",
     }),
   )

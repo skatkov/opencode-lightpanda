@@ -118,6 +118,81 @@ test("reports the exit status when neither JSON nor stderr has a diagnostic", ()
   )
 })
 
+test("uses Lightpanda for rendered and raw WebFetch results and keeps the native fallback", async () => {
+  const permissions: { action: string; resources: readonly string[] }[] = []
+  const nativeCalls: unknown[] = []
+  let deniedAction: string | undefined
+  const webfetch: Info = {
+    name: "webfetch",
+    description: "Native WebFetch",
+    input: { type: "object" },
+    async execute(input) {
+      nativeCalls.push(input)
+      return { content: "native" }
+    },
+  }
+  await plugin.setup({
+    options: { webfetch: true },
+    permission: {
+      async assert(request: (typeof permissions)[number]) {
+        permissions.push(request)
+        if (request.action === deniedAction) throw new Error("permission denied")
+      },
+    },
+    tool: {
+      async transform(callback: (editor: ToolEditor) => void) {
+        callback({
+          add() {},
+          update(id, update) {
+            expect(id).toBe("webfetch")
+            update(webfetch)
+          },
+          list: () => [],
+          get: () => undefined,
+          namespace() {},
+          remove() {},
+        })
+        return { async dispose() {} }
+      },
+    },
+  } as unknown as Plugin.Context)
+
+  const url = "https://example.test/webfetch"
+  expect(await webfetch.execute({ url: `${url}#heading` }, makeContext())).toMatchObject({
+    content: "fixture content",
+    output: { contentType: "text/html", output: "fixture content" },
+    metadata: { backend: "lightpanda" },
+  })
+  expect(permissions.map(({ action, resources }) => ({ action, resources }))).toEqual([
+    { action: "webfetch", resources: [url] },
+    { action: "lightpanda", resources: ["*"] },
+  ])
+  expect(nativeCalls).toHaveLength(0)
+
+  expect(await webfetch.execute({ url, format: "text" }, makeContext())).toMatchObject({
+    content: "raw fixture content",
+    metadata: { backend: "lightpanda", format: "text" },
+  })
+  expect(await webfetch.execute({ url: "https://example.test/raw-json" }, makeContext())).toMatchObject({
+    content: '{"raw":true}',
+    metadata: { backend: "lightpanda", contentType: "application/json" },
+  })
+  expect(await webfetch.execute({ url: "https://example.test/image.png" }, makeContext())).toMatchObject({
+    content: [{ type: "file", mime: "image/png", uri: "data:image/png;base64,aW1hZ2U=" }],
+    output: { contentType: "image/png" },
+  })
+  expect(nativeCalls).toHaveLength(0)
+
+  const failedUrl = "https://example.test/tls-error"
+  expect(await webfetch.execute({ url: failedUrl, timeout: 5 }, makeContext())).toEqual({ content: "native" })
+  expect(nativeCalls[0]).toMatchObject({ url: failedUrl })
+  expect((nativeCalls[0] as { timeout: number }).timeout).toBeLessThan(5)
+
+  deniedAction = "lightpanda"
+  await expect(webfetch.execute({ url }, makeContext())).rejects.toThrow("permission denied")
+  expect(nativeCalls).toHaveLength(1)
+})
+
 function makeContext(signal = new AbortController().signal): ToolContext {
   return {
     sessionID: "test" as ToolContext["sessionID"],
@@ -126,5 +201,8 @@ function makeContext(signal = new AbortController().signal): ToolContext {
     id: "test" as ToolContext["id"],
     signal,
     async progress() {},
+    tool: {
+      call() { throw new Error("Unexpected nested tool call") },
+    },
   }
 }
