@@ -28,7 +28,7 @@ if (url.pathname === "/tls-error" || url.pathname === "/dns-error") {
     JSON.stringify({
       url: url.href,
       http_status: url.pathname === "/not-found" ? 404 : 200,
-      headers: [{ name: "Content-Type", value: "text/plain" }],
+      headers: [{ name: "Content-Type", value: url.pathname === "/webfetch" ? "text/html" : "text/plain" }],
       content: url.pathname === "/command" ? JSON.stringify(args) : "fixture content",
     }),
   )

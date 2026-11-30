@@ -6,6 +6,8 @@ const MAX_RESPONSE_SIZE = 5 * 1024 * 1024
 const MAX_TIMEOUT_SECONDS = 120
 const PROCESS_GRACE_MS = 1_000
 const MAX_ERROR_EXCERPT = 300
+const WEBFETCH_DEFAULT_TIMEOUT_SECONDS = 30
+const WEBFETCH_BROWSER_TIMEOUT_SECONDS = 3
 
 const responseSchema = z.object({
   url: z.string(),
@@ -20,6 +22,7 @@ const failureSchema = z.object({
 })
 
 type FetchInput = { url: string; format?: "markdown" | "json" | "semantic_tree"; timeout?: number }
+type WebFetchInput = { url: string; format?: "markdown" | "text" | "html"; timeout?: number }
 
 export default Plugin.define({
   id: "opencode-lightpanda",
@@ -55,6 +58,56 @@ For web searches, use html.duckduckgo.com instead of Google because Google block
         },
         options: { permission: "lightpanda", codemode: false },
         execute: fetchPage,
+      })
+
+      if (ctx.options?.webfetch !== true || typeof ctx.permission?.assert !== "function") return
+      editor.update("webfetch", (tool) => {
+        const nativeFetch = tool.execute
+        tool.execute = async (input, context) => {
+          const { url: rawUrl, format = "markdown", timeout = WEBFETCH_DEFAULT_TIMEOUT_SECONDS } = input as WebFetchInput
+          const browserTimeout = Math.min(WEBFETCH_BROWSER_TIMEOUT_SECONDS, timeout / 2 - PROCESS_GRACE_MS / 1000)
+          if (format !== "markdown" || browserTimeout <= 0) return nativeFetch(input, context)
+
+          const url = rawUrl.split("#")[0]!
+          if (!URL.canParse(url)) return nativeFetch(input, context)
+          const parsed = new URL(url)
+          if (!["http:", "https:"].includes(parsed.protocol) || parsed.username || parsed.password) {
+            return nativeFetch(input, context)
+          }
+
+          const invocation = {
+            sessionID: context.sessionID,
+            agent: context.agent,
+            source: { type: "tool" as const, messageID: context.messageID, id: context.id },
+            metadata: { url, format, timeout },
+          }
+          await ctx.permission.assert({
+            ...invocation,
+            action: "webfetch",
+            resources: [url],
+            save: [parsed.origin, `${parsed.origin}/*`],
+          })
+          // Browser navigation and subresources require separate approval from the requested URL.
+          await ctx.permission.assert({ ...invocation, action: "lightpanda", resources: ["*"], save: ["*"] })
+          context.signal.throwIfAborted()
+
+          const started = performance.now()
+          try {
+            const result = await fetchPage({ url, timeout: browserTimeout }, context)
+            const { contentType } = result.metadata
+            const mime = contentType.split(";")[0]?.trim().toLowerCase()
+            if (["text/html", "application/xhtml+xml", "text/markdown", "text/x-markdown"].includes(mime ?? "")) {
+              return { ...result, output: { contentType, output: result.content } }
+            }
+          } catch {
+            // Retry with the native executor when the browser cannot fetch the page.
+          }
+
+          context.signal.throwIfAborted()
+          const remaining = timeout - (performance.now() - started) / 1000
+          if (remaining <= 0) throw new Error("Request timed out")
+          return nativeFetch({ ...(input as WebFetchInput), timeout: remaining }, context)
+        }
       })
     })
   },

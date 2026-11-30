@@ -79,6 +79,22 @@ lightpanda({
 
 Available formats are `markdown`, `json`, and `semantic_tree`.
 
+### Experimental WebFetch backend
+
+On OpenCode V2.4.3 or later, opt in through the plugin options:
+
+```jsonc
+{
+  "plugins": [
+    { "package": "opencode-lightpanda", "options": { "webfetch": true } }
+  ]
+}
+```
+
+In this mode, `webfetch` tries Lightpanda first for Markdown page requests. It uses native WebFetch for `text` and `html`, and falls back to native WebFetch if the browser fails or returns a non-page content type. The browser attempt has a three-second rendering cap and shares the request's timeout budget.
+
+OpenCode checks the requested URL against `webfetch` permissions, then checks the separate `lightpanda` permission for browser access. The browser can follow public redirects and load public subresources under that permission; those requests are not checked against the native WebFetch URL rules. Leave this option off if your WebFetch rules must apply to every redirect. The standalone `lightpanda` tool remains available either way.
+
 ## Local Development
 
 ```sh
